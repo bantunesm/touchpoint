@@ -425,6 +425,47 @@ class ContactResource extends Resource
                         })
                         ->deselectRecordsAfterCompletion(),
 
+                    // I. Attacher à un projet en masse
+                    Tables\Actions\BulkAction::make('bulkAttachProject')
+                        ->label('Attacher à un projet')
+                        ->icon('heroicon-o-folder-plus')
+                        ->color('info')
+                        ->form([
+                            Forms\Components\Select::make('project_id')
+                                ->label('Projet')
+                                ->options(fn () => \App\Models\Project::where('workspace_id', Filament::getTenant()->id)->pluck('name', 'id'))
+                                ->required()
+                                ->searchable(),
+                            Forms\Components\TextInput::make('role')
+                                ->label('Rôle')
+                                ->placeholder('Ex: influenceur, partenaire, client...')
+                                ->default('contact'),
+                            Forms\Components\Toggle::make('is_primary')
+                                ->label('Contact principal')
+                                ->default(false),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            $project = \App\Models\Project::find($data['project_id']);
+                            $attached = 0;
+
+                            foreach ($records as $contact) {
+                                // Vérifier si déjà attaché
+                                if (!$project->contacts()->where('contact_id', $contact->id)->exists()) {
+                                    $project->contacts()->attach($contact->id, [
+                                        'role' => $data['role'],
+                                        'is_primary' => $data['is_primary'],
+                                    ]);
+                                    $attached++;
+                                }
+                            }
+
+                            Notification::make()
+                                ->title("{$attached} contact(s) attaché(s) au projet \"{$project->name}\"")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])

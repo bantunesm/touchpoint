@@ -36,6 +36,7 @@ class AdminPanelProvider extends PanelProvider
             ->colors([
                 'primary' => Color::Amber,
             ])
+            ->favicon(asset('favicon.svg'))
             ->navigationGroups([
                 NavigationGroup::make('CRM'),
                 NavigationGroup::make('Suivi'),
