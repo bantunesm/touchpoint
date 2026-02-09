@@ -466,6 +466,67 @@ class ContactResource extends Resource
                         })
                         ->deselectRecordsAfterCompletion(),
 
+                    // J. Créer des opportunités en masse
+                    Tables\Actions\BulkAction::make('bulkCreateOpportunities')
+                        ->label('Créer opportunités')
+                        ->icon('heroicon-o-currency-euro')
+                        ->color('success')
+                        ->form([
+                            Forms\Components\Select::make('project_id')
+                                ->label('Projet')
+                                ->options(fn () => \App\Models\Project::where('workspace_id', Filament::getTenant()->id)->pluck('name', 'id'))
+                                ->required()
+                                ->searchable(),
+                            Forms\Components\TextInput::make('amount')
+                                ->label('Montant')
+                                ->numeric()
+                                ->prefix('€')
+                                ->required(),
+                            Forms\Components\TextInput::make('probability')
+                                ->label('Probabilité (%)')
+                                ->numeric()
+                                ->minValue(0)
+                                ->maxValue(100)
+                                ->default(50),
+                            Forms\Components\Select::make('owner_id')
+                                ->label('Responsable')
+                                ->options(fn () => Filament::getTenant()->users()->pluck('name', 'users.id'))
+                                ->default(fn () => auth()->id())
+                                ->required(),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            $created = 0;
+
+                            foreach ($records as $contact) {
+                                // Vérifier qu'une opportunité n'existe pas déjà
+                                $existing = \App\Models\Opportunity::where('contact_id', $contact->id)
+                                    ->where('project_id', $data['project_id'])
+                                    ->where('status', 'open')
+                                    ->exists();
+
+                                if (!$existing) {
+                                    \App\Models\Opportunity::create([
+                                        'workspace_id' => Filament::getTenant()->id,
+                                        'project_id' => $data['project_id'],
+                                        'contact_id' => $contact->id,
+                                        'owner_id' => $data['owner_id'],
+                                        'title' => $contact->full_name,
+                                        'amount' => $data['amount'],
+                                        'probability' => $data['probability'],
+                                        'stage' => 'lead',
+                                        'status' => 'open',
+                                    ]);
+                                    $created++;
+                                }
+                            }
+
+                            Notification::make()
+                                ->title("{$created} opportunité(s) créée(s)")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])
