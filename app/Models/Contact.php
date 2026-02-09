@@ -23,12 +23,14 @@ class Contact extends Model
         'phone',
         'job_title',
         'source',
+        'tags',
         'notes',
         'last_contacted_at',
     ];
 
     protected $casts = [
         'last_contacted_at' => 'datetime',
+        'tags' => 'array',
     ];
 
     protected $appends = [

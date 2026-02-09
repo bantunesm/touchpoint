@@ -4,12 +4,17 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ContactResource\Pages;
 use App\Filament\Resources\ContactResource\RelationManagers;
+use App\Models\Activity;
 use App\Models\Contact;
+use App\Models\Opportunity;
+use Filament\Facades\Filament;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Collection;
 
 class ContactResource extends Resource
 {
@@ -64,11 +69,24 @@ class ContactResource extends Resource
                                 'website' => 'Site web',
                                 'referral' => 'Recommandation',
                                 'linkedin' => 'LinkedIn',
+                                'instagram' => 'Instagram',
                                 'cold_outreach' => 'Prospection',
                                 'event' => 'Événement',
                                 'other' => 'Autre',
                             ])
                             ->native(false),
+                        Forms\Components\TagsInput::make('tags')
+                            ->label('Tags')
+                            ->suggestions([
+                                'influenceur',
+                                'lead chaud',
+                                'lead froid',
+                                'partenaire',
+                                'client',
+                                'prescripteur',
+                                'vip',
+                                'relancer',
+                            ]),
                     ])->columns(2),
 
                 Forms\Components\Section::make('Notes')
@@ -106,11 +124,16 @@ class ContactResource extends Resource
                         'website' => 'Site web',
                         'referral' => 'Recommandation',
                         'linkedin' => 'LinkedIn',
+                        'instagram' => 'Instagram',
                         'cold_outreach' => 'Prospection',
                         'event' => 'Événement',
                         'other' => 'Autre',
                         default => $state ?? '',
                     }),
+                Tables\Columns\TextColumn::make('tags')
+                    ->label('Tags')
+                    ->badge()
+                    ->separator(','),
                 Tables\Columns\TextColumn::make('projects_count')
                     ->label('Projets')
                     ->counts('projects')
@@ -127,16 +150,281 @@ class ContactResource extends Resource
                         'website' => 'Site web',
                         'referral' => 'Recommandation',
                         'linkedin' => 'LinkedIn',
+                        'instagram' => 'Instagram',
                         'cold_outreach' => 'Prospection',
                         'event' => 'Événement',
                         'other' => 'Autre',
                     ]),
+                Tables\Filters\Filter::make('tag')
+                    ->form([
+                        Forms\Components\TextInput::make('tag')
+                            ->label('Tag')
+                            ->placeholder('ex: influenceur'),
+                    ])
+                    ->query(function ($query, array $data) {
+                        if ($data['tag']) {
+                            $query->whereJsonContains('tags', $data['tag']);
+                        }
+                    }),
             ])
             ->actions([
+                // B. Opportunité rapide
+                Tables\Actions\Action::make('quickOpportunity')
+                    ->label('Opportunité')
+                    ->icon('heroicon-o-currency-euro')
+                    ->color('success')
+                    ->form([
+                        Forms\Components\TextInput::make('title')
+                            ->label('Titre')
+                            ->required()
+                            ->maxLength(255),
+                        Forms\Components\Select::make('project_id')
+                            ->label('Projet')
+                            ->relationship('projects', 'name')
+                            ->preload()
+                            ->required(),
+                        Forms\Components\TextInput::make('amount')
+                            ->label('Montant')
+                            ->numeric()
+                            ->prefix('€'),
+                    ])
+                    ->action(function (Contact $record, array $data) {
+                        Opportunity::create([
+                            'workspace_id' => Filament::getTenant()->id,
+                            'project_id' => $data['project_id'],
+                            'contact_id' => $record->id,
+                            'owner_id' => auth()->id(),
+                            'title' => $data['title'],
+                            'amount' => $data['amount'],
+                            'stage' => 'lead',
+                            'status' => 'open',
+                        ]);
+                        Notification::make()->title('Opportunité créée')->success()->send();
+                    }),
+
+                // C. Workflow standard
+                Tables\Actions\Action::make('startWorkflow')
+                    ->label('Workflow')
+                    ->icon('heroicon-o-play')
+                    ->color('warning')
+                    ->form([
+                        Forms\Components\Select::make('project_id')
+                            ->label('Projet')
+                            ->relationship('projects', 'name')
+                            ->preload()
+                            ->required(),
+                    ])
+                    ->action(function (Contact $record, array $data) {
+                        $tenantId = Filament::getTenant()->id;
+                        $userId = auth()->id();
+
+                        Activity::create([
+                            'workspace_id' => $tenantId,
+                            'project_id' => $data['project_id'],
+                            'created_by' => $userId,
+                            'assigned_to' => $userId,
+                            'type' => 'email',
+                            'title' => "Premier contact - {$record->full_name}",
+                            'body' => "Envoyer un email de présentation à {$record->full_name}" . ($record->email ? " ({$record->email})" : ''),
+                            'due_at' => now(),
+                            'related_type' => Contact::class,
+                            'related_id' => $record->id,
+                        ]);
+
+                        Activity::create([
+                            'workspace_id' => $tenantId,
+                            'project_id' => $data['project_id'],
+                            'created_by' => $userId,
+                            'assigned_to' => $userId,
+                            'type' => 'task',
+                            'title' => "Relance - {$record->full_name}",
+                            'body' => "Relancer si pas de réponse au premier email.",
+                            'due_at' => now()->addDays(7),
+                            'related_type' => Contact::class,
+                            'related_id' => $record->id,
+                        ]);
+
+                        Activity::create([
+                            'workspace_id' => $tenantId,
+                            'project_id' => $data['project_id'],
+                            'created_by' => $userId,
+                            'assigned_to' => $userId,
+                            'type' => 'call',
+                            'title' => "Appel de suivi - {$record->full_name}",
+                            'body' => "Appeler pour valider l'intérêt et planifier un RDV.",
+                            'due_at' => now()->addDays(14),
+                            'related_type' => Contact::class,
+                            'related_id' => $record->id,
+                        ]);
+
+                        $record->update(['last_contacted_at' => now()]);
+
+                        Notification::make()
+                            ->title('Workflow lancé')
+                            ->body('3 tâches créées : Email (J), Relance (J+7), Appel (J+14)')
+                            ->success()
+                            ->send();
+                    }),
+
                 Tables\Actions\EditAction::make(),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
+                    // A. Action en masse : noter un contact
+                    Tables\Actions\BulkAction::make('bulkNote')
+                        ->label('Ajouter une note')
+                        ->icon('heroicon-o-document-text')
+                        ->form([
+                            Forms\Components\Select::make('project_id')
+                                ->label('Projet')
+                                ->options(fn () => \App\Models\Project::where('workspace_id', Filament::getTenant()->id)->pluck('name', 'id'))
+                                ->required(),
+                            Forms\Components\Textarea::make('body')
+                                ->label('Note')
+                                ->required(),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            foreach ($records as $contact) {
+                                Activity::create([
+                                    'workspace_id' => Filament::getTenant()->id,
+                                    'project_id' => $data['project_id'],
+                                    'created_by' => auth()->id(),
+                                    'type' => 'note',
+                                    'title' => "Note - {$contact->full_name}",
+                                    'body' => $data['body'],
+                                    'related_type' => Contact::class,
+                                    'related_id' => $contact->id,
+                                ]);
+                            }
+                            Notification::make()
+                                ->title(count($records) . ' notes créées')
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    // A. Action en masse : email groupé
+                    Tables\Actions\BulkAction::make('bulkEmail')
+                        ->label('Créer tâche email')
+                        ->icon('heroicon-o-envelope')
+                        ->form([
+                            Forms\Components\Select::make('project_id')
+                                ->label('Projet')
+                                ->options(fn () => \App\Models\Project::where('workspace_id', Filament::getTenant()->id)->pluck('name', 'id'))
+                                ->required(),
+                            Forms\Components\Textarea::make('body')
+                                ->label('Sujet / contenu')
+                                ->required(),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            foreach ($records as $contact) {
+                                Activity::create([
+                                    'workspace_id' => Filament::getTenant()->id,
+                                    'project_id' => $data['project_id'],
+                                    'created_by' => auth()->id(),
+                                    'assigned_to' => auth()->id(),
+                                    'type' => 'email',
+                                    'title' => "Email à {$contact->full_name}",
+                                    'body' => $data['body'],
+                                    'due_at' => now(),
+                                    'related_type' => Contact::class,
+                                    'related_id' => $contact->id,
+                                ]);
+                            }
+                            Notification::make()
+                                ->title(count($records) . ' tâches email créées')
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    // A. Action en masse : lancer workflow
+                    Tables\Actions\BulkAction::make('bulkWorkflow')
+                        ->label('Lancer workflow')
+                        ->icon('heroicon-o-play')
+                        ->color('warning')
+                        ->form([
+                            Forms\Components\Select::make('project_id')
+                                ->label('Projet')
+                                ->options(fn () => \App\Models\Project::where('workspace_id', Filament::getTenant()->id)->pluck('name', 'id'))
+                                ->required(),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            $tenantId = Filament::getTenant()->id;
+                            $userId = auth()->id();
+                            $count = 0;
+
+                            foreach ($records as $contact) {
+                                Activity::create([
+                                    'workspace_id' => $tenantId,
+                                    'project_id' => $data['project_id'],
+                                    'created_by' => $userId,
+                                    'assigned_to' => $userId,
+                                    'type' => 'email',
+                                    'title' => "Premier contact - {$contact->full_name}",
+                                    'due_at' => now(),
+                                    'related_type' => Contact::class,
+                                    'related_id' => $contact->id,
+                                ]);
+                                Activity::create([
+                                    'workspace_id' => $tenantId,
+                                    'project_id' => $data['project_id'],
+                                    'created_by' => $userId,
+                                    'assigned_to' => $userId,
+                                    'type' => 'task',
+                                    'title' => "Relance - {$contact->full_name}",
+                                    'due_at' => now()->addDays(7),
+                                    'related_type' => Contact::class,
+                                    'related_id' => $contact->id,
+                                ]);
+                                Activity::create([
+                                    'workspace_id' => $tenantId,
+                                    'project_id' => $data['project_id'],
+                                    'created_by' => $userId,
+                                    'assigned_to' => $userId,
+                                    'type' => 'call',
+                                    'title' => "Appel de suivi - {$contact->full_name}",
+                                    'due_at' => now()->addDays(14),
+                                    'related_type' => Contact::class,
+                                    'related_id' => $contact->id,
+                                ]);
+                                $contact->update(['last_contacted_at' => now()]);
+                                $count++;
+                            }
+
+                            Notification::make()
+                                ->title("Workflow lancé pour {$count} contacts")
+                                ->body(($count * 3) . ' tâches créées au total')
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    // F. Tags en masse
+                    Tables\Actions\BulkAction::make('bulkTag')
+                        ->label('Ajouter un tag')
+                        ->icon('heroicon-o-tag')
+                        ->form([
+                            Forms\Components\TagsInput::make('tags')
+                                ->label('Tags à ajouter')
+                                ->suggestions([
+                                    'influenceur', 'lead chaud', 'lead froid',
+                                    'partenaire', 'client', 'vip', 'relancer',
+                                ]),
+                        ])
+                        ->action(function (Collection $records, array $data) {
+                            foreach ($records as $contact) {
+                                $existingTags = $contact->tags ?? [];
+                                $newTags = array_unique(array_merge($existingTags, $data['tags']));
+                                $contact->update(['tags' => $newTags]);
+                            }
+                            Notification::make()
+                                ->title('Tags ajoutés à ' . count($records) . ' contacts')
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
                     Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ])

@@ -57,6 +57,7 @@ class ActivityResource extends Resource
                         Forms\Components\Select::make('assigned_to')
                             ->label('Assigné à')
                             ->options(fn () => Filament::getTenant()->users()->pluck('name', 'users.id'))
+                            ->default(fn () => auth()->id())
                             ->searchable(),
                         Forms\Components\RichEditor::make('body')
                             ->label('Détails')

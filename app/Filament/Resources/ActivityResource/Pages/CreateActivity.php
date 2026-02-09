@@ -12,6 +12,7 @@ class CreateActivity extends CreateRecord
     protected function mutateFormDataBeforeCreate(array $data): array
     {
         $data['created_by'] = auth()->id();
+        $data['assigned_to'] ??= auth()->id();
 
         return $data;
     }
